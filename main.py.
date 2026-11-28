@@ -1,0 +1,157 @@
+import discord
+from discord.ext import commands
+from discord import app_commands
+import os, json, random, time
+from flask import Flask
+from threading import Thread
+
+TOKEN = os.getenv("DISCORD_TOKEN")
+
+intents = discord.Intents.default()
+intents.message_content = True
+bot = commands.Bot(command_prefix="!", intents=intents)
+
+# --- DATA ---
+COMMONS = ["Fleur magique neon","Trefle neon","Plume magique","Galet lumineux","Lapin neon","Potion cosmique","Papillon de cristal","Grimoire enchante","Lanterne feerique","Lune de reve"]
+RARES = ["Larme d'etoile","Souffle de fee","Couronne des etoiles","Oeuf de dragon astral","Sablier d'eternite","Esprit des bois","Cle enchantee","Grain de reve","Champignon celeste","Carte des murmures"]
+EPICS = ["Cristal astral","Renard des etoiles","Orbe enchante","Aile celeste","Rose eternelle","Gardienne feerique","Chateau des reves","Licorne cosmique","Fragment de lune","Poussiere d'etoile"]
+LEGENDARIES = ["Dragon Celeste","Reine des Fees","Ange de l'Aube","Gardien du Nid","Etoile Supreme","Phenix Astral","Sirene Celeste","Loup de Lumiere","Papillon Supreme","Fleur Divine"]
+
+TRANSFORM = {
+ "Fleur magique neon": (10, "Fleur Eternelle"),
+ "Trefle neon": (10, "Trefle porte-bonheur"),
+ "Plume magique": (7, "Phoenix"),
+ "Galet lumineux": (7, "Diamant"),
+ "Lapin neon": (5, "Lapin Royal"),
+ "Potion cosmique": (7, "Potion Eternelle"),
+ "Papillon de cristal": (10, "Papillon d'Or"),
+ "Grimoire enchante": (7, "Grimoire Legendaire"),
+ "Lanterne feerique": (7, "Lanterne d'Or"),
+ "Lune de reve": (10, "Lune Eternelle"),
+}
+
+def load():
+    try:
+        with open("data.json") as f: return json.load(f)
+    except: return {}
+def save(d):
+    with open("data.json","w") as f: json.dump(d,f)
+def get_user(uid):
+    d=load()
+    u=d.get(str(uid))
+    if not u:
+        u={"tours":3,"last":0,"inv":{},"special":[]}
+        d[str(uid)]=u; save(d)
+    return u,d
+
+def add_card(u, name):
+    u["inv"][name]=u["inv"].get(name,0)+1
+
+def tirage():
+    r=random.random()*100
+    if r<2: return "JACKPOT", "🎉 JACKPOT ! Tu peux creer ta propre carte ! Utilise /fusion plus tard."
+    if r<7: return "LEGENDAIRE", random.choice(LEGENDARIES)
+    if r<17: return "EPIQUE", random.choice(EPICS)
+    if r<35: return "RARE", random.choice(RARES)
+    if r<60:
+        c1,c2=random.sample(COMMONS,2)
+        return "BONUS", f"{c1} + {c2}"
+    return "COMMUN", random.choice(COMMONS)
+
+@bot.event
+async def on_ready():
+    print(f"Connecte : {bot.user}")
+    try:
+        synced=await bot.tree.sync()
+        print(f"Sync {len(synced)} commandes")
+    except Exception as e:
+        print(e)
+
+@bot.tree.command(name="explorer", description="Explorer le Nid de Paix - 3 tours")
+async def explorer(interaction: discord.Interaction):
+    u,d=get_user(interaction.user.id)
+    now=time.time()
+    if u["tours"]<=0:
+        if now-u["last"]>=3600:
+            u["tours"]=3; u["last"]=now
+        else:
+            rest=int(3600-(now-u["last"]))
+            await interaction.response.send_message(f"Plus de tours ! Reviens dans {rest//60} min.", ephemeral=True); return
+    u["tours"]-=1
+    if u["tours"]==0: u["last"]=now
+    rarete, carte = tirage()
+    if rarete=="BONUS":
+        a,b=carte.split(" + ")
+        add_card(u,a); add_card(u,b)
+        msg=f"✨ **BONUS !** Tu gagnes 2 communes :\n- {a}\n- {b}"
+    elif rarete=="JACKPOT":
+        u["special"].append("Carte Jackpot a creer")
+        msg="🎉 **JACKPOT !** Tu peux creer ta propre carte ! Dis-moi son nom et je la note."
+    else:
+        add_card(u,carte)
+        msg=f"🌸 **{rarete}** : {carte}"
+    save(d)
+    await interaction.response.send_message(f"{msg}\n\nTours restants : {u['tours']}/3", ephemeral=True)
+
+@bot.tree.command(name="inventaire", description="Voir ton inventaire")
+async def inventaire(interaction: discord.Interaction):
+    u,d=get_user(interaction.user.id)
+    if not u["inv"] and not u["special"]:
+        await interaction.response.send_message("Inventaire vide. Fais /explorer !", ephemeral=True); return
+    txt="\n".join([f"- {k} x{v}" for k,v in u["inv"].items()])
+    if u["special"]: txt+= "\n**Special :**\n" + "\n".join([f"- {s}" for s in u["special"]])
+    await interaction.response.send_message(f"🎒 **Inventaire de {interaction.user.display_name}**\n{txt}\n\nTours : {u['tours']}/3", ephemeral=True)
+
+@bot.tree.command(name="collection", description="Voir ta collection")
+async def collection(interaction: discord.Interaction):
+    u,d=get_user(interaction.user.id)
+    total=len(COMMONS+RARES+EPICS+LEGENDARIES)
+    poss=len([c for c in COMMONS+RARES+EPICS+LEGENDARIES if u["inv"].get(c,0)>0])
+    await interaction.response.send_message(f"📚 Collection : {poss}/{total} cartes\nCommunes : {sum(1 for c in COMMONS if u['inv'].get(c,0)>0)}/10\nRares : {sum(1 for c in RARES if u['inv'].get(c,0)>0)}/10\nEpiques : {sum(1 for c in EPICS if u['inv'].get(c,0)>0)}/10\nLegendaires : {sum(1 for c in LEGENDARIES if u['inv'].get(c,0)>0)}/10", ephemeral=True)
+
+@bot.tree.command(name="transformer", description="Transformer tes communes")
+@app_commands.describe(carte="Nom de la carte commune a transformer")
+async def transformer(interaction: discord.Interaction, carte: str):
+    u,d=get_user(interaction.user.id)
+    if carte not in TRANSFORM:
+        await interaction.response.send_message("Cette carte ne se transforme pas. Liste : " + ", ".join(TRANSFORM.keys()), ephemeral=True); return
+    need, result = TRANSFORM[carte]
+    if u["inv"].get(carte,0) < need:
+        await interaction.response.send_message(f"Il te faut {need}x {carte}, tu en as {u['inv'].get(carte,0)}.", ephemeral=True); return
+    u["inv"][carte]-=need
+    if u["inv"][carte]==0: del u["inv"][carte]
+    add_card(u,result); save(d)
+    await interaction.response.send_message(f"✨ Transformation ! {need}x {carte} -> **{result}** !", ephemeral=True)
+
+@bot.tree.command(name="fusion", description="Fusionner 1 Legendaire + 1 Jackpot = personnage special")
+@app_commands.describe(legendaire="Ta carte legendaire", nom="Nom du personnage special a creer")
+async def fusion(interaction: discord.Interaction, legendaire: str, nom: str):
+    u,d=get_user(interaction.user.id)
+    if u["inv"].get(legendaire,0)<1:
+        await interaction.response.send_message(f"Tu n'as pas {legendaire}.", ephemeral=True); return
+    if not u["special"]:
+        await interaction.response.send_message("Il te faut d'abord gagner une carte Jackpot avec /explorer.", ephemeral=True); return
+    u["inv"][legendaire]-=1
+    if u["inv"][legendaire]==0: del u["inv"][legendaire]
+    u["special"].pop(0)
+    u["special"].append(f"Personnage special : {nom} (fusion {legendaire})")
+    save(d)
+    await interaction.response.send_message(f"💫 Fusion reussie ! **{nom}** est ne de {legendaire} !", ephemeral=True)
+
+@bot.tree.command(name="profil", description="Voir ton profil")
+async def profil(interaction: discord.Interaction):
+    u,d=get_user(interaction.user.id)
+    total=sum(u["inv"].values())
+    await interaction.response.send_message(f"🌸 **{interaction.user.display_name}**\nCartes : {total}\nTours : {u['tours']}/3\nSpecial : {len(u['special'])}", ephemeral=True)
+
+@bot.tree.command(name="nid", description="Voir le Nid de Paix")
+async def nid(interaction: discord.Interaction):
+    await interaction.response.send_message("🌸 **Nid de Paix**\nExplore, collectionne, transforme et fusionne pour creer tes propres personnages !\nCommandes : /explorer /inventaire /collection /transformer /fusion /profil", ephemeral=True)
+
+# --- Keep alive for Render ---
+app = Flask(__name__)
+@app.route("/")
+def home(): return "NDP.uhu en ligne !"
+Thread(target=lambda: app.run(host="0.0.0.0", port=10000), daemon=True).start()
+
+bot.run(TOKEN)
