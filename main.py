@@ -1,11 +1,11 @@
-import 【entity-discord¦canonical_name=discord】
-from 【entity-discord¦canonical_name=discord】.ext import commands
+import discord
+from discoed.ext import commands
 import json, os, random, time
 from datetime import datetime, timedelta
 
 TOKEN = os.getenv("DISCORD_TOKEN") or os.getenv("TOKEN")
 
-intents = 【entity-discord¦canonical_name=discord】.Intents.default()
+intents= discord.intents.default()
 intents.message_content = True
 intents.members = True
 bot = commands.Bot(command_prefix="!", intents=intents)
